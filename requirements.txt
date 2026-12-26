@@ -1,0 +1,23 @@
+# Database
+psycopg[binary]
+pgserver
+sqlalchemy
+
+# Data Engineering
+pyspark
+pyarrow
+pandas
+numpy
+
+# API Backend
+fastapi
+uvicorn[standard]
+httpx
+httpx2
+
+# AI Integration
+openai
+python-dotenv
+
+# Testing
+pytest

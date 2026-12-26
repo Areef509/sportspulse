@@ -1,0 +1,16 @@
+CREATE TABLE IF NOT EXISTS ingestion_jobs(id serial PRIMARY KEY, dataset text, source text, sha256 text, rows bigint, finished_at timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS teams(team_id bigint PRIMARY KEY, name text NOT NULL);
+CREATE TABLE IF NOT EXISTS players(player_id bigint PRIMARY KEY, name text NOT NULL);
+CREATE TABLE IF NOT EXISTS games(game_id bigint PRIMARY KEY, game_date date NOT NULL, home text, away text);
+CREATE TABLE IF NOT EXISTS game_events(game_id bigint REFERENCES games, event_num int, event_type int, period int, clock text, description text, player_id bigint, PRIMARY KEY(game_id,event_num));
+CREATE TABLE IF NOT EXISTS shots(game_id bigint REFERENCES games, event_num int, player_id bigint REFERENCES players, team_id bigint REFERENCES teams, value int CHECK(value IN(2,3)), made boolean, x int, y int, PRIMARY KEY(game_id,event_num));
+CREATE INDEX IF NOT EXISTS shots_player ON shots(player_id,game_id);
+ALTER TABLE games ADD COLUMN IF NOT EXISTS season int NOT NULL DEFAULT 2025;
+ALTER TABLE games ADD COLUMN IF NOT EXISTS home_score int;
+ALTER TABLE games ADD COLUMN IF NOT EXISTS away_score int;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS abb text;
+CREATE TABLE IF NOT EXISTS possessions(game_id bigint REFERENCES games, period int, team text, poss_num int, opp text, pts int CHECK(pts>=0), PRIMARY KEY(game_id,team,period,poss_num));
+CREATE TABLE IF NOT EXISTS lineup_stints(game_id bigint REFERENCES games, team text, period int, stint int, lineup text, secs numeric CHECK(secs>=0), poss int, pts int, poss_opp int, pts_opp int, PRIMARY KEY(game_id,team,period,stint));
+CREATE TABLE IF NOT EXISTS pipeline_runs(id serial PRIMARY KEY, started_at timestamptz DEFAULT now(), finished_at timestamptz, status text, error text);
+CREATE TABLE IF NOT EXISTS quality_results(season int, check_name text, failed bigint, severity text, checked_at timestamptz DEFAULT now(), PRIMARY KEY(season,check_name));
+ALTER TABLE game_events ALTER COLUMN event_num TYPE numeric;

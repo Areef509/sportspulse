@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SportsPulse | Universal Sports Intelligence</title>
+
+    <style>
+        :root {
+            --bg: #0b1220;
+            --panel: #131f33;
+            --panel2: #192841;
+            --border: #293c59;
+            --text: #e5edf8;
+            --muted: #91a3bd;
+            --blue: #3979f6;
+            --green: #35c995;
+            --red: #f16d79;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font: 14px system-ui, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 24px;
+        }
+
+        .container {
+            max-width: 1500px;
+            margin: auto;
+        }
+
+        header {
+            margin-bottom: 24px;
+        }
+
+        h1 {
+            font-size: 29px;
+            margin: 0 0 7px;
+        }
+
+        .subtitle {
+            color: var(--muted);
+            margin: 0;
+        }
+
+        .toolbar {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 22px 0;
+        }
+
+        button,
+        select,
+        input,
+        textarea {
+            background: var(--panel2);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 13px;
+            font: inherit;
+        }
+
+        button {
+            cursor: pointer;
+            transition: .2s;
+        }
+
+        button:hover {
+            border-color: var(--blue);
+        }
+
+        button.on,
+        .primary {
+            background: var(--blue);
+            border-color: var(--blue);
+            color: white;
+        }
+
+        button:disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
+
+        nav {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin: 20px 0;
+        }
+
+        nav button {
+            background: var(--panel);
+        }
+
+        input,
+        select {
+            min-width: 150px;
+        }
+
+        .panel {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 22px;
+        }
+
+        .panel h2 {
+            margin-top: 0;
+        }
+
+        .analytics-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 16px;
+        }
+
+        .analytics-card {
+            min-width: 0;
+        }
+
+        .analytics-card h3 {
+            text-transform: capitalize;
+        }
+
+        .table-wrap {
+            overflow-x: auto;
+            width: 100%;
+        }
+
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 10px 0;
+            font-size: 13px;
+        }
+
+        td,
+        th {
+            border-bottom: 1px solid var(--border);
+            padding: 10px;
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        th {
+            color: #9db8e9;
+            background: var(--panel2);
+        }
+
+        td {
+            color: #d5dfed;
+        }
+
+        .muted {
+            color: var(--muted);
+        }
+
+        .status {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            color: var(--green);
+            font-size: 12px;
+        }
+
+        .status::before {
+            content: "";
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--green);
+        }
+
+        /* AI assistant */
+
+        .ai-panel {
+            margin-top: 28px;
+            padding: 0;
+            overflow: hidden;
+        }
+
+        .ai-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 18px 20px;
+            border-bottom: 1px solid var(--border);
+            gap: 12px;
+        }
+
+        .ai-header h2 {
+            margin: 0;
+            font-size: 19px;
+        }
+
+        .ai-header p {
+            color: var(--muted);
+            margin: 5px 0 0;
+            font-size: 12px;
+        }
+
+        .ai-badge {
+            background: #173c37;
+            color: #65e2b8;
+            padding: 6px 10px;
+            border-radius: 20px;
+            font-size: 11px;
+            white-space: nowrap;
+        }
+
+        .chat-messages {
+            min-height: 220px;
+            max-height: 520px;
+            overflow-y: auto;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .message {
+            max-width: 88%;
+            padding: 13px 15px;
+            border-radius: 11px;
+            line-height: 1.65;
+            overflow-wrap: anywhere;
+        }
+
+        .message.user {
+            align-self: flex-end;
+            background: #204b91;
+            color: white;
+        }
+
+        .message.assistant {
+            align-self: flex-start;
+            background: var(--panel2);
+            border: 1px solid var(--border);
+            width: fit-content;
+            max-width: 95%;
+        }
+
+        .message.error {
+            border-color: #793a49;
+            color: #ff9ca7;
+        }
+
+        .message-label {
+            font-size: 11px;
+            color: var(--muted);
+            margin-bottom: 6px;
+        }
+
+        .answer-content p {
+            margin: 5px 0 10px;
+        }
+
+        .answer-content ul {
+            padding-left: 20px;
+        }
+
+        .answer-content pre {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .answer-content strong {
+            color: white;
+        }
+
+        .answer-content table {
+            margin-top: 12px;
+        }
+
+        .chat-input-area {
+            padding: 16px 20px;
+            border-top: 1px solid var(--border);
+        }
+
+        .chat-form {
+            display: flex;
+            gap: 10px;
+        }
+
+        .chat-form input {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .chat-form button {
+            min-width: 90px;
+        }
+
+        .suggestions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 13px;
+        }
+
+        .suggestions button {
+            font-size: 12px;
+            color: var(--muted);
+            background: var(--panel2);
+        }
+
+        .typing {
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .response-meta {
+            color: var(--muted);
+            font-size: 11px;
+            margin-top: 10px;
+        }
+
+        .data-results {
+            margin-top: 12px;
+            width: 100%;
+        }
+
+        .data-results summary {
+            cursor: pointer;
+            color: #9db8e9;
+            font-size: 12px;
+            padding: 7px 0;
+        }
+
+        footer {
+            text-align: center;
+            color: var(--muted);
+            padding: 25px 0 10px;
+            font-size: 12px;
+        }
+
+        @media(max-width: 600px) {
+            body {
+                padding: 13px;
+            }
+
+            .message {
+                max-width: 96%;
+            }
+
+            .chat-form {
+                flex-wrap: wrap;
+            }
+
+            .chat-form input {
+                width: 100%;
+                flex-basis: 100%;
+            }
+
+            .chat-form button {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+
+        <header>
+            <h1>SportsPulse</h1>
+            <p class="subtitle">
+                Universal Sports Intelligence Platform
+            </p>
+            <p class="muted">
+                Multi-sport knowledge, event discovery and NBA historical analytics.
+                Player points are field goals only.
+                Season 2026 means 2025-26.
+            </p>
+            <span class="status">Analytics platform</span>
+        </header>
+
+        <nav id="navigation"></nav>
+
+        <div class="toolbar">
+            <label for="season">Season</label>
+            <select id="season">
+                <option value="2026">2026 (2025-26)</option>
+                <option value="2025">2025 (2024-25)</option>
+            </select>
+
+            <input id="search" placeholder="Search NBA player name">
+        </div>
+
+        <section class="panel">
+            <h2 id="section-title">Overview</h2>
+            <p class="muted" id="section-description">
+                Explore sports worldwide, upcoming events and historical NBA analytics.
+            </p>
+            <div id="analytics" class="analytics-grid"></div>
+        </section>
+
+        <!-- AI ASSISTANT -->
+
+        <section class="panel ai-panel">
+
+            <div class="ai-header">
+                <div>
+                    <h2>SportsPulse AI Assistant</h2>
+                    <p>
+                        Ask questions about any sport, athlete, team, tournament,
+                        performance and data quality.
+                    </p>
+                </div>
+                <span class="ai-badge">GROQ AI</span>
+            </div>
+
+            <div id="chat-messages" class="chat-messages">
+                <div class="message assistant">
+                    <div class="message-label">SPORTSPULSE AI</div>
+                    Hello! I'm SportsPulse AI. Ask me about any sport, competition, athlete, match, result or upcoming event.
+
+                    <p>
+                        Ask about match schedules, live scores, past results,
+                        rules, records, athletes, leagues and tournaments worldwide.
+                        NBA historical analytics are available in the dashboard too.
+                    </p>
+                </div>
+            </div>
+
+            <div class="chat-input-area">
+
+                <form id="chat-form" class="chat-form">
+                    <input id="chat-question" type="text" maxlength="1000" minlength="2"
+                        placeholder="Ask SportsPulse AI about any sport, match, athlete or tournament..." autocomplete="off" required>
+                    <button id="send-button" class="primary" type="submit">
+                        Ask AI
+                    </button>
+                </form>
+
+                <div class="suggestions">
+                    <button type="button" data-question="Give me an overview of the NBA season">
+                        Season overview
+                    </button>
+
+                    <button type="button" data-question="Who are the top-performing players?">
+                        Top players
+                    </button>
+
+                    <button type="button" data-question="Compare home and away team performance">
+                        Home vs Away
+                    </button>
+
+                    <button type="button" data-question="What major sports events are happening today across the world?">
+                        Today's sports
+                    </button>
+
+                    <button type="button" data-question="Show upcoming cricket fixtures this week">
+                        Cricket fixtures
+                    </button>
+
+                    <button type="button" data-question="Explain the difference between offside in football and icing in ice hockey">
+                        Sports rules
+                    </button>
+
+                    <button type="button" data-question="What are the Summer Olympic sports and how are they grouped?">
+                        Olympics
+                    </button>
+
+                    <button type="button" data-question="Explain the data quality of this pipeline">
+                        Data quality
+                    </button>
+
+                    <button type="button" data-question="Compare the 2025 and 2026 seasons">
+                        Season comparison
+                    </button>
+                </div>
+
+            </div>
+        </section>
+
+        <footer>
+            SportsPulse | Universal Sports Intelligence
+        </footer>
+
+    </div>
+
+    <script>
+        "use strict";
+
+        // ---------------------------------------------------------
+        // DOM REFERENCES
+        // ---------------------------------------------------------
+
+        const navigation = document.getElementById("navigation");
+        const season = document.getElementById("season");
+        const search = document.getElementById("search");
+        const analytics = document.getElementById("analytics");
+        const sectionTitle = document.getElementById("section-title");
+        const sectionDescription = document.getElementById("section-description");
+
+        const chatMessages = document.getElementById("chat-messages");
+        const chatForm = document.getElementById("chat-form");
+        const chatQuestion = document.getElementById("chat-question");
+        const sendButton = document.getElementById("send-button");
+
+        // ---------------------------------------------------------
+        // ANALYTICS CONFIGURATION
+        // ---------------------------------------------------------
+
+        const PAGES = {
+            "Overview": ["overview", "home_away"],
+
+            "Data Explorer": ["search"],
+
+            "Player Analytics": [
+                "top_players",
+                "player_efficiency",
+                "rolling",
+                "season_compare"
+            ],
+
+            "Team Analytics": [
+                "team_scoring",
+                "possession_efficiency",
+                "lineups"
+            ],
+
+            "Data Quality": ["quality"],
+
+            "Pipeline Monitoring": ["pipeline"]
+        };
+
+        let currentPage = "Overview";
+        let renderVersion = 0;
+
+        // ---------------------------------------------------------
+        // SAFE DOM HELPERS
+        // ---------------------------------------------------------
+
+        function createElement(tag, text) {
+            const element = document.createElement(tag);
+
+            if (text !== undefined) {
+                element.textContent = text ?? "";
+            }
+
+            return element;
+        }
+
+        function scrollChatToBottom() {
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        // ---------------------------------------------------------
+        // ANALYTICS NAVIGATION
+        // ---------------------------------------------------------
+
+        function initializeNavigation() {
+            Object.keys(PAGES).forEach(page => {
+                const button = createElement("button", page);
+
+                button.addEventListener("click", () => {
+                    currentPage = page;
+                    drawAnalytics();
+                });
+
+                navigation.appendChild(button);
+            });
+        }
+
+        // ---------------------------------------------------------
+        // ANALYTICS TABLE RENDERING
+        // ---------------------------------------------------------
+
+        function renderTable(container, rows) {
+            if (!Array.isArray(rows) || rows.length === 0) {
+                container.appendChild(
+                    createElement("p", "No data for this selection.")
+                );
+                return;
+            }
+
+            const wrapper = createElement("div");
+            wrapper.className = "table-wrap";
+
+            const table = createElement("table");
+            const header = table.insertRow();
+
+            Object.keys(rows[0]).forEach(column => {
+                header.appendChild(createElement("th", column));
+            });
+
+            rows.forEach(row => {
+                const tr = table.insertRow();
+
+                Object.values(row).forEach(value => {
+                    tr.appendChild(
+                        createElement("td", value == null ? "" : String(value))
+                    );
+                });
+            });
+
+            wrapper.appendChild(table);
+            container.appendChild(wrapper);
+        }
+
+        // ---------------------------------------------------------
+        // LOAD ANALYTICS
+        // ---------------------------------------------------------
+
+        async function drawAnalytics() {
+            const version = ++renderVersion;
+
+            analytics.replaceChildren();
+
+            sectionTitle.textContent = currentPage;
+            sectionDescription.textContent =
+                `NBA analytics for season ${season.value}.`;
+
+            [...navigation.children].forEach(button => {
+                button.classList.toggle(
+                    "on",
+                    button.textContent === currentPage
+                );
+            });
+
+            for (const queryName of PAGES[currentPage]) {
+
+                const card = createElement("div");
+                card.className = "analytics-card";
+
+                card.appendChild(
+                    createElement(
+                        "h3",
+                        queryName.replaceAll("_", " ")
+                    )
+                );
+
+                const loading = createElement("p", "Loading analytics...");
+                loading.className = "muted";
+
+                card.appendChild(loading);
+                analytics.appendChild(card);
+
+                try {
+                    const url =
+                        `/api/${encodeURIComponent(queryName)}` +
+                        `?season=${encodeURIComponent(season.value)}` +
+                        `&q=${encodeURIComponent(search.value)}`;
+
+                    const response = await fetch(url);
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status}`);
+                    }
+
+                    const rows = await response.json();
+
+                    if (version !== renderVersion) {
+                        return;
+                    }
+
+                    card.replaceChildren(
+                        createElement(
+                            "h3",
+                            queryName.replaceAll("_", " ")
+                        )
+                    );
+
+                    renderTable(card, rows);
+
+                } catch (error) {
+
+                    if (version !== renderVersion) {
+                        return;
+                    }
+
+                    card.appendChild(
+                        createElement(
+                            "p",
+                            `Could not load analytics: ${error.message}`
+                        )
+                    );
+                }
+            }
+        }
+
+        // ---------------------------------------------------------
+        // CHAT MESSAGE RENDERING
+        // ---------------------------------------------------------
+
+        function addMessage(role, text, isError = false) {
+            const message = createElement("div");
+
+            message.className = `message ${role}`;
+
+            if (isError) {
+                message.classList.add("error");
+            }
+
+            const label = createElement(
+                "div",
+                role === "user" ? "YOU" : "SPORTSPULSE AI"
+            );
+
+            label.className = "message-label";
+
+            const content = createElement("div");
+            content.className = "answer-content";
+
+            content.textContent = text;
+
+            message.appendChild(label);
+            message.appendChild(content);
+
+            chatMessages.appendChild(message);
+
+            scrollChatToBottom();
+
+            return message;
+        }
+
+        // ---------------------------------------------------------
+        // SIMPLE MARKDOWN RENDERER
+        // ---------------------------------------------------------
+
+        function renderMarkdown(container, markdown) {
+
+            const lines = String(markdown || "").split("\n");
+
+            let list = null;
+
+            function flushList() {
+                if (list) {
+                    container.appendChild(list);
+                    list = null;
+                }
+            }
+
+            function inlineFormatting(text) {
+                const fragment = document.createDocumentFragment();
+
+                const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+
+                let lastIndex = 0;
+                let match;
+
+                while ((match = pattern.exec(text)) !== null) {
+                    fragment.appendChild(
+                        document.createTextNode(text.slice(lastIndex, match.index))
+                    );
+
+                    const token = match[0];
+
+                    if (token.startsWith("**")) {
+                        const strong = createElement("strong");
+                        strong.textContent = token.slice(2, -2);
+                        fragment.appendChild(strong);
+                    } else {
+                        const code = createElement("code");
+                        code.textContent = token.slice(1, -1);
+                        fragment.appendChild(code);
+                    }
+
+                    lastIndex = pattern.lastIndex;
+                }
+
+                fragment.appendChild(
+                    document.createTextNode(text.slice(lastIndex))
+                );
+
+                return fragment;
+            }
+
+            for (const line of lines) {
+
+                const trimmed = line.trim();
+
+                if (!trimmed) {
+                    flushList();
+                    continue;
+                }
+
+                if (trimmed.startsWith("|")) {
+                    flushList();
+                    continue;
+                }
+
+                if (/^\|?[-:\s|]+\|?$/.test(trimmed)) {
+                    continue;
+                }
+
+                if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+
+                    if (!list) {
+                        list = createElement("ul");
+                    }
+
+                    const item = createElement("li");
+
+                    item.appendChild(
+                        inlineFormatting(trimmed.slice(2))
+                    );
+
+                    list.appendChild(item);
+
+                    continue;
+                }
+
+                flushList();
+
+                if (trimmed.startsWith("### ")) {
+                    const heading = createElement("h4");
+                    heading.appendChild(
+                        inlineFormatting(trimmed.slice(4))
+                    );
+                    container.appendChild(heading);
+
+                } else if (trimmed.startsWith("## ")) {
+                    const heading = createElement("h3");
+                    heading.appendChild(
+                        inlineFormatting(trimmed.slice(3))
+                    );
+                    container.appendChild(heading);
+
+                } else if (trimmed.startsWith("# ")) {
+                    const heading = createElement("h3");
+                    heading.appendChild(
+                        inlineFormatting(trimmed.slice(2))
+                    );
+                    container.appendChild(heading);
+
+                } else {
+                    const paragraph = createElement("p");
+                    paragraph.appendChild(
+                        inlineFormatting(trimmed)
+                    );
+                    container.appendChild(paragraph);
+                }
+            }
+
+            flushList();
+        }
+
+        // ---------------------------------------------------------
+        // RENDER AI RESPONSE
+        // ---------------------------------------------------------
+
+        function renderAIResponse(message, result) {
+
+            const content = message.querySelector(".answer-content");
+            content.replaceChildren();
+
+            renderMarkdown(content, result.answer || "No answer returned.");
+
+            if (Array.isArray(result.data) && result.data.length > 0) {
+
+                const details = createElement("details");
+                details.className = "data-results";
+
+                const summary = createElement(
+                    "summary",
+                    `View ${result.data.length} retrieved record(s)`
+                );
+
+                details.appendChild(summary);
+
+                const tableContainer = createElement("div");
+                tableContainer.className = "table-wrap";
+
+                renderTable(tableContainer, result.data);
+
+                details.appendChild(tableContainer);
+                content.appendChild(details);
+            }
+
+            const metadataText = result.mode === "analytics"
+                ? `Historical NBA analytics | Season: ${result.season} | Query: ${result.query}`
+                : `SportsPulse AI | Mode: ${result.mode || "conversation"}`;
+
+            const metadata = createElement("div", metadataText);
+            metadata.className = "response-meta";
+            content.appendChild(metadata);
+
+            if (Array.isArray(result.sources) && result.sources.length > 0) {
+                const sourceDetails = createElement("details");
+                sourceDetails.className = "data-results";
+                sourceDetails.appendChild(createElement("summary", "Sources and data providers"));
+                const sourceList = createElement("ul");
+                result.sources.forEach(source => {
+                    const item = createElement("li");
+                    const title = source.title || source.provider || "Data provider";
+                    const url = source.url;
+                    if (typeof url === "string" && /^https:\/\//i.test(url)) {
+                        const link = createElement("a", title);
+                        link.href = url;
+                        link.target = "_blank";
+                        link.rel = "noopener noreferrer";
+                        item.appendChild(link);
+                    } else {
+                        item.textContent = title;
+                    }
+                    if (source.published_date || source.coverage_note) {
+                        item.appendChild(document.createTextNode(
+                            ` — ${source.published_date || source.coverage_note}`
+                        ));
+                    }
+                    sourceList.appendChild(item);
+                });
+                sourceDetails.appendChild(sourceList);
+                content.appendChild(sourceDetails);
+            }
+
+            scrollChatToBottom();
+        }
+
+        // ---------------------------------------------------------
+        // CHATBOT API REQUEST
+        // ---------------------------------------------------------
+
+        async function askSportsPulse(question) {
+
+            const selectedSeason = Number(season.value);
+
+            let chatSessionId = sessionStorage.getItem("sportspulse_chat_session");
+
+            if (!chatSessionId) {
+                chatSessionId = crypto.randomUUID();
+                sessionStorage.setItem("sportspulse_chat_session", chatSessionId);
+            }
+
+            addMessage("user", question);
+
+            const loadingMessage = addMessage(
+                "assistant",
+                "Understanding your sports question and retrieving relevant information..."
+            );
+
+            loadingMessage.querySelector(".answer-content").className =
+                "answer-content typing";
+
+            sendButton.disabled = true;
+            chatQuestion.disabled = true;
+
+            sendButton.textContent = "Thinking...";
+
+            try {
+
+                const response = await fetch("/api/assistant", {
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+
+                    body: JSON.stringify({
+                        question: question,
+                        season: selectedSeason,
+                        session_id: chatSessionId
+                    })
+                });
+
+                const result = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(
+                        result.detail || `HTTP ${response.status}`
+                    );
+                }
+
+                renderAIResponse(loadingMessage, result);
+
+            } catch (error) {
+
+                const content =
+                    loadingMessage.querySelector(".answer-content");
+
+                content.className = "answer-content";
+
+                content.textContent =
+                    `Unable to process your request: ${error.message}`;
+
+                loadingMessage.classList.add("error");
+
+            } finally {
+
+                sendButton.disabled = false;
+                chatQuestion.disabled = false;
+
+                sendButton.textContent = "Ask AI";
+
+                chatQuestion.focus();
+
+                scrollChatToBottom();
+            }
+        }
+
+        // ---------------------------------------------------------
+        // CHAT FORM
+        // ---------------------------------------------------------
+
+        chatForm.addEventListener("submit", async event => {
+
+            event.preventDefault();
+
+            const question = chatQuestion.value.trim();
+
+            if (question.length < 2) {
+                return;
+            }
+
+            chatQuestion.value = "";
+
+            await askSportsPulse(question);
+        });
+
+        // ---------------------------------------------------------
+        // SUGGESTED QUESTIONS
+        // ---------------------------------------------------------
+
+        document.querySelectorAll("[data-question]").forEach(button => {
+
+            button.addEventListener("click", async () => {
+
+                if (sendButton.disabled) {
+                    return;
+                }
+
+                const question = button.dataset.question;
+
+                await askSportsPulse(question);
+            });
+        });
+
+        // ---------------------------------------------------------
+        // FILTERS AND INITIALIZATION
+        // ---------------------------------------------------------
+
+        season.addEventListener("change", drawAnalytics);
+
+        search.addEventListener("change", drawAnalytics);
+
+        initializeNavigation();
+
+        drawAnalytics();
+
+    </script>
+
+</body>
+
+</html>

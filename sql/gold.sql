@@ -1,0 +1,2 @@
+CREATE OR REPLACE VIEW gold_player_game AS SELECT player_id,game_id,game_date,sum(value*made::int) fg_points,count(*) fga,sum(made::int) fgm,season,count(*) FILTER(WHERE made AND value=3) fg3m FROM shots JOIN games USING(game_id) GROUP BY player_id,game_id,game_date,season;
+CREATE OR REPLACE VIEW gold_team_game AS SELECT season,game_id,home team,'home' venue,home_score pts,away_score opp_pts FROM games UNION ALL SELECT season,game_id,away,'away',away_score,home_score FROM games;

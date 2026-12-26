@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.pyc
+*.bak
+*.parquet
+*.zip
+pgdata/
+backup-*/
+data/
+nba-historical-source/

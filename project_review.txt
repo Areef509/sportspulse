@@ -1,0 +1,229 @@
+========== pipeline.py ==========
+"""Historical NBA 2024-25: download -> bronze -> silver -> gold. Idempotent."""
+import csv, hashlib, os, tarfile, urllib.request
+from pathlib import Path
+import psycopg, logging, pyarrow.parquet as pq, pyarrow.csv as pc, pyarrow as pa
+log=logging.getLogger("sportspulse")
+NEW=["pbp","possessions","lineup_stats"]
+RAW = Path("data/raw"); NAMES = ["nbastats_2024", "shotdetail_2024"]
+BASE = "https://github.com/shufinskiy/nba_data/raw/main/datasets/"
+
+def dsn():
+    if os.getenv("DATABASE_URL"): return os.environ["DATABASE_URL"]
+    import pgserver
+    return pgserver.get_server(os.getenv("PGDATA", "pgdata"), cleanup_mode=None).get_uri()
+
+def download(name):
+    RAW.mkdir(parents=True, exist_ok=True)
+    arc = RAW / f"{name}.tar.xz"
+    if not arc.exists():
+        part = arc.with_suffix(".part")          # only complete files get the final name
+        urllib.request.urlretrieve(BASE + arc.name, part); part.rename(arc)
+    if not (RAW / f"{name}.csv").exists():
+        with tarfile.open(arc) as t: t.extractall(RAW, filter="data")
+    return hashlib.sha256(arc.read_bytes()).hexdigest()
+
+def bronze(cur, name, sha):
+    path = RAW / f"{name}.csv"
+    with path.open(encoding="utf-8") as f: cols = next(csv.reader(f))
+    cur.execute(f"CREATE TABLE IF NOT EXISTS bronze_{name} ({','.join(c.lower()+' text' for c in cols)})")
+    cur.execute(f"TRUNCATE bronze_{name}")
+    with cur.copy(f"COPY bronze_{name} FROM STDIN (FORMAT csv, HEADER)") as cp, path.open("rb") as f:
+        while chunk := f.read(1 << 20): cp.write(chunk)
+    cur.execute(f"INSERT INTO ingestion_jobs(dataset,source,sha256,rows) SELECT %s,%s,%s,count(*) FROM bronze_{name}",
+                (name, BASE + name + ".tar.xz", sha))
+
+def parquet_bronze(cur):
+    """Load 2025-26 files. Unchanged files (same SHA-256) are skipped."""
+    shas={n:hashlib.sha256((RAW/f"{n}_regular_2026.parquet").read_bytes()).hexdigest() for n in NEW}
+    done={r[0] for r in cur.execute("SELECT sha256 FROM ingestion_jobs").fetchall()}
+    if set(shas.values())<=done: log.info("2025-26 unchanged, skipped"); return False
+    for n in NEW:
+        f=pq.ParquetFile(RAW/f"{n}_regular_2026.parquet"); cols=f.schema_arrow.names
+        need={"game_id","season"}
+        if not need<=set(cols): raise ValueError(f"{n}: missing columns {need-set(cols)}")
+        cur.execute(f"DROP TABLE IF EXISTS bronze_{n}_2026")
+        cur.execute(f"CREATE TABLE bronze_{n}_2026 ({','.join(chr(34)+c.lower()+chr(34)+' text' for c in cols)})")
+        with cur.copy(f"COPY bronze_{n}_2026 FROM STDIN (FORMAT csv)") as cp:
+            for b in f.iter_batches(50000):
+                out=pa.BufferOutputStream(); pc.write_csv(b,out,pc.WriteOptions(include_header=False)); cp.write(out.getvalue().to_pybytes())
+        cur.execute("INSERT INTO ingestion_jobs(dataset,source,sha256,rows) VALUES(%s,%s,%s,%s)",
+                    (n+"_2026","github.com/ramirobentes/nba_data",shas[n],f.metadata.num_rows))
+        log.info("bronze %s rows=%s",n,f.metadata.num_rows)
+    return True
+
+def run(url=None):
+    url=url or dsn()
+    sql=lambda n:Path(f"sql/{n}.sql").read_text(encoding="utf-8")
+    with psycopg.connect(url,autocommit=True) as c:
+        c.execute(sql("schema")); rid=c.execute("INSERT INTO pipeline_runs DEFAULT VALUES RETURNING id").fetchone()[0]
+    try:
+        with psycopg.connect(url) as con, con.cursor() as cur:   # one transaction
+            for n in NAMES: bronze(cur, n, download(n))
+            cur.execute(sql("transform"))
+            if parquet_bronze(cur): cur.execute(sql("transform_2026"))
+            cur.execute(sql("gold")); cur.execute(sql("quality"))
+        status,err="success",None
+    except Exception as e:
+        status,err="failed",str(e); log.exception("pipeline failed"); raise
+    finally:
+        with psycopg.connect(url) as c: c.execute("UPDATE pipeline_runs SET status=%s,error=%s,finished_at=now() WHERE id=%s",(status,err,rid))
+
+if __name__ == "__main__": logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s"); run(); print("loaded")
+
+========== api.py ==========
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+import queries
+app=FastAPI(title="SportsPulse")
+@app.get("/")
+def home(): return FileResponse("dashboard.html")
+@app.get("/api/{name}")
+def api(name:str,season:int=2026,q:str=""):
+    if name not in queries.Q: raise HTTPException(404,"unknown query")
+    return queries.run(name,season,q[:50])
+
+========== queries.py ==========
+import re
+from pathlib import Path
+import pipeline, psycopg
+from psycopg.rows import dict_row
+TEXT=Path(__file__).with_name("sql").joinpath("analytics.sql").read_text(encoding="utf-8")
+Q={m[0]:m[1].strip().rstrip(";") for m in re.findall(r"^-- (\w+)\n(.*?)(?=^-- |\Z)",TEXT,re.M|re.S)}
+URL=None
+def run(name,season=2026,q=""):
+    global URL
+    URL=URL or pipeline.dsn()
+    with psycopg.connect(URL,row_factory=dict_row,options="-c default_transaction_read_only=on") as c:
+        return c.execute(Q[name],{"season":season,"q":q}).fetchall()
+
+========== spark_job.py ==========
+from pyspark.sql import SparkSession, Window, functions as F
+s=SparkSession.builder.master("local[4]").config("spark.driver.memory","2g").getOrCreate()
+I=lambda c:F.col(c).cast("int")
+a=(s.read.csv("data/raw/shotdetail_2024.csv",header=True).dropDuplicates(["GAME_ID","GAME_EVENT_ID"])
+   .select(F.lit(2025).alias("season"),I("PLAYER_ID").alias("player_id"),I("GAME_ID").alias("game_id"),F.to_date("GAME_DATE","yyyyMMdd").alias("game_date"),
+           (F.substring("SHOT_TYPE",1,1).cast("int")*I("SHOT_MADE_FLAG")).alias("pts")))
+b=(s.read.parquet("data/raw/pbp_regular_2026.parquet").where("is_field_goal=1")
+   .select("season",F.split("player1_name"," ")[0].cast("int").alias("player_id"),I("game_id").alias("game_id"),"game_date",
+           F.when(F.col("shot_result")=="Made",F.substring("action_type",1,1).cast("int")).otherwise(0).alias("pts")))
+g=a.unionByName(b).groupBy("season","player_id","game_id","game_date").agg(F.sum("pts").alias("fg_points"))
+w=Window.partitionBy("season","player_id").orderBy("game_date").rowsBetween(-4,0)
+g.withColumn("rolling5",F.avg("fg_points").over(w)).write.mode("overwrite").partitionBy("season").parquet("data/gold/player_rolling_by_season")
+for r in s.read.parquet("data/gold/player_rolling_by_season").groupBy("season").agg(F.count("*"),F.sum("fg_points")).orderBy("season").collect(): print("SPARK",r[0],"rows",r[1],"fg_points",r[2])
+
+========== requirements.txt ==========
+psycopg[binary]
+pgserver
+pyspark
+pyarrow
+fastapi
+uvicorn
+httpx
+pytest
+
+========== tests\test_pipeline.py ==========
+import psycopg, pipeline, queries
+from fastapi.testclient import TestClient
+from api import app
+def snap(u):
+    with psycopg.connect(u) as c:
+        return [c.execute(f"select season,count(*) from {t} join games using(game_id) group by 1 order by 1").fetchall() for t in ("shots","game_events","possessions","lineup_stints")]
+def test_seasons_and_idempotency():
+    u=pipeline.dsn(); pipeline.run(u); a=snap(u); pipeline.run(u)
+    assert a==snap(u)
+    assert a[0][0]==(2025,219527) and a[1][0]==(2025,574358)
+    assert a[1][1]==(2026,622187) and a[2]==[(2026,247585)] and a[3]==[(2026,79202)]
+def test_no_error_checks_fail():
+    assert not [r for r in queries.run("quality") if r["status"]=="error"]
+def test_api():
+    c=TestClient(app)
+    for n in queries.Q:
+        r=c.get(f"/api/{n}",params={"q":"James"}); assert r.status_code==200 and r.json(),n
+    assert c.get("/api/nope").status_code==404
+
+========== sql\schema.sql ==========
+CREATE TABLE IF NOT EXISTS ingestion_jobs(id serial PRIMARY KEY, dataset text, source text, sha256 text, rows bigint, finished_at timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS teams(team_id bigint PRIMARY KEY, name text NOT NULL);
+CREATE TABLE IF NOT EXISTS players(player_id bigint PRIMARY KEY, name text NOT NULL);
+CREATE TABLE IF NOT EXISTS games(game_id bigint PRIMARY KEY, game_date date NOT NULL, home text, away text);
+CREATE TABLE IF NOT EXISTS game_events(game_id bigint REFERENCES games, event_num int, event_type int, period int, clock text, description text, player_id bigint, PRIMARY KEY(game_id,event_num));
+CREATE TABLE IF NOT EXISTS shots(game_id bigint REFERENCES games, event_num int, player_id bigint REFERENCES players, team_id bigint REFERENCES teams, value int CHECK(value IN(2,3)), made boolean, x int, y int, PRIMARY KEY(game_id,event_num));
+CREATE INDEX IF NOT EXISTS shots_player ON shots(player_id,game_id);
+ALTER TABLE games ADD COLUMN IF NOT EXISTS season int NOT NULL DEFAULT 2025;
+ALTER TABLE games ADD COLUMN IF NOT EXISTS home_score int;
+ALTER TABLE games ADD COLUMN IF NOT EXISTS away_score int;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS abb text;
+CREATE TABLE IF NOT EXISTS possessions(game_id bigint REFERENCES games, period int, team text, poss_num int, opp text, pts int CHECK(pts>=0), PRIMARY KEY(game_id,team,period,poss_num));
+CREATE TABLE IF NOT EXISTS lineup_stints(game_id bigint REFERENCES games, team text, period int, stint int, lineup text, secs numeric CHECK(secs>=0), poss int, pts int, poss_opp int, pts_opp int, PRIMARY KEY(game_id,team,period,stint));
+CREATE TABLE IF NOT EXISTS pipeline_runs(id serial PRIMARY KEY, started_at timestamptz DEFAULT now(), finished_at timestamptz, status text, error text);
+CREATE TABLE IF NOT EXISTS quality_results(season int, check_name text, failed bigint, severity text, checked_at timestamptz DEFAULT now(), PRIMARY KEY(season,check_name));
+ALTER TABLE game_events ALTER COLUMN event_num TYPE numeric;
+
+========== sql\transform.sql ==========
+INSERT INTO teams SELECT DISTINCT ON(team_id) team_id::bigint,team_name FROM bronze_shotdetail_2024 ON CONFLICT DO NOTHING;
+INSERT INTO players SELECT DISTINCT ON(player_id) player_id::bigint,player_name FROM bronze_shotdetail_2024 ON CONFLICT DO NOTHING;
+INSERT INTO games SELECT DISTINCT ON(game_id) game_id::bigint,to_date(game_date,'YYYYMMDD'),htm,vtm FROM bronze_shotdetail_2024 ON CONFLICT DO NOTHING;
+INSERT INTO game_events SELECT game_id::bigint,eventnum::int,eventmsgtype::int,period::int,pctimestring,
+ concat_ws(' | ',homedescription,neutraldescription,visitordescription),nullif(player1_id,'0')::bigint
+ FROM bronze_nbastats_2024 b WHERE EXISTS(SELECT 1 FROM games g WHERE g.game_id=b.game_id::bigint) ON CONFLICT DO NOTHING;
+INSERT INTO shots SELECT game_id::bigint,game_event_id::int,player_id::bigint,team_id::bigint,left(shot_type,1)::int,shot_made_flag='1',loc_x::int,loc_y::int FROM bronze_shotdetail_2024 ON CONFLICT DO NOTHING;
+UPDATE teams t SET abb=a.abb FROM (SELECT DISTINCT player1_team_id::numeric::bigint id,player1_team_abbreviation abb FROM bronze_nbastats_2024 WHERE player1_team_abbreviation<>'') a WHERE a.id=t.team_id;
+UPDATE games g SET away_score=s.a,home_score=s.h FROM (SELECT game_id::bigint id,max(split_part(score,' - ',1)::int) a,max(split_part(score,' - ',2)::int) h FROM bronze_nbastats_2024 WHERE score<>'' GROUP BY 1) s WHERE s.id=g.game_id;
+
+========== sql\transform_2026.sql ==========
+DELETE FROM shots WHERE game_id IN(SELECT game_id FROM games WHERE season=2026);
+DELETE FROM game_events WHERE game_id IN(SELECT game_id FROM games WHERE season=2026);
+DELETE FROM possessions; DELETE FROM lineup_stints; DELETE FROM games WHERE season=2026;
+INSERT INTO games(game_id,game_date,home,away,season,home_score,away_score) SELECT game_id::bigint,min(game_date)::date,min(team_home),min(team_away),2026,max(hs::numeric),max(vs::numeric) FROM bronze_pbp_2026 GROUP BY 1;
+INSERT INTO players SELECT DISTINCT ON(1) split_part(player1_name,' ',1)::bigint,substr(player1_name,strpos(player1_name,' ')+1) FROM bronze_pbp_2026 WHERE player1_name ~ '^[0-9]+ ' ON CONFLICT DO NOTHING;
+INSERT INTO game_events SELECT game_id::bigint,number_event::numeric,msg_type::numeric::int,period::numeric::int,clock,description,nullif(split_part(player1_name,' ',1),'')::bigint FROM bronze_pbp_2026;
+INSERT INTO shots SELECT game_id::bigint,number_event::numeric::int,split_part(player1_name,' ',1)::bigint,t.team_id,left(action_type,1)::int,shot_result='Made',NULL,NULL FROM bronze_pbp_2026 b LEFT JOIN teams t ON t.abb=b.team_abb WHERE is_field_goal::numeric=1;
+INSERT INTO possessions SELECT game_id::bigint,period::numeric::int,team_poss,poss_num_team::numeric::int,opp,pts_poss::numeric::int FROM bronze_possessions_2026;
+INSERT INTO lineup_stints SELECT game_id::bigint,team,period::numeric::int,stint::numeric::int,lineup_team,secs_played::numeric,poss_team::numeric::int,pts_team::numeric::int,poss_opp::numeric::int,pts_opp::numeric::int FROM bronze_lineup_stats_2026;
+
+========== sql\gold.sql ==========
+CREATE OR REPLACE VIEW gold_player_game AS SELECT player_id,game_id,game_date,sum(value*made::int) fg_points,count(*) fga,sum(made::int) fgm,season,count(*) FILTER(WHERE made AND value=3) fg3m FROM shots JOIN games USING(game_id) GROUP BY player_id,game_id,game_date,season;
+CREATE OR REPLACE VIEW gold_team_game AS SELECT season,game_id,home team,'home' venue,home_score pts,away_score opp_pts FROM games UNION ALL SELECT season,game_id,away,'away',away_score,home_score FROM games;
+
+========== sql\quality.sql ==========
+DELETE FROM quality_results;
+INSERT INTO quality_results(season,check_name,failed,severity)
+SELECT 2025,'duplicate_event_keys',count(*)-count(DISTINCT(game_id,eventnum)),'warn' FROM bronze_nbastats_2024
+UNION ALL SELECT 2026,'duplicate_event_keys',count(*)-count(DISTINCT(game_id,number_event)),'error' FROM bronze_pbp_2026
+UNION ALL SELECT 2026,'null_identifiers',count(*) FILTER(WHERE game_id IS NULL OR number_event IS NULL),'error' FROM bronze_pbp_2026
+UNION ALL SELECT 2026,'invalid_timestamps',count(*) FILTER(WHERE game_date::date NOT BETWEEN '2025-10-01' AND '2026-04-30' OR game_date IS NULL),'error' FROM bronze_pbp_2026
+UNION ALL SELECT 2026,'missing_game_reference',count(*),'error' FROM bronze_possessions_2026 p WHERE NOT EXISTS(SELECT 1 FROM games g WHERE g.game_id=p.game_id::bigint)
+UNION ALL SELECT 2026,'invalid_statistics',count(*),'error' FROM lineup_stints WHERE pts<0 OR poss<0 OR secs<0
+UNION ALL SELECT 2026,'lineup_not_five',count(*),'warn' FROM lineup_stints WHERE cardinality(string_to_array(lineup,','))<>5
+UNION ALL SELECT 2026,'score_mismatch_possessions',count(*),'warn' FROM gold_team_game t WHERE season=2026 AND pts IS DISTINCT FROM (SELECT sum(pts) FROM possessions p WHERE p.game_id=t.game_id AND p.team=t.team)
+UNION ALL SELECT 2026,'score_mismatch_lineups',count(*),'warn' FROM gold_team_game t WHERE season=2026 AND pts IS DISTINCT FROM (SELECT sum(pts) FROM lineup_stints l WHERE l.game_id=t.game_id AND l.team=t.team);
+
+========== sql\analytics.sql ==========
+-- overview
+SELECT season,count(*) games,min(game_date)::text first_game,max(game_date)::text last_game,(SELECT count(*) FROM shots s JOIN games x USING(game_id) WHERE x.season=g.season) shots FROM games g GROUP BY season ORDER BY season;
+-- top_players
+SELECT name,sum(fg_points) fg_points,count(*) games,RANK() OVER(ORDER BY sum(fg_points) DESC) rank FROM gold_player_game JOIN players USING(player_id) WHERE season=%(season)s GROUP BY player_id,name ORDER BY rank LIMIT 15;
+-- player_efficiency
+SELECT name,sum(fga) fga,round(100*(sum(fgm)+0.5*sum(fg3m))/sum(fga),1) efg_pct FROM gold_player_game JOIN players USING(player_id) WHERE season=%(season)s GROUP BY player_id,name HAVING sum(fga)>=500 ORDER BY efg_pct DESC LIMIT 15;
+-- team_scoring
+SELECT team,count(*) games,round(avg(pts),1) ppg,round(avg(opp_pts),1) opp_ppg,count(*) FILTER(WHERE pts>opp_pts) wins,DENSE_RANK() OVER(ORDER BY avg(pts) DESC) rank FROM gold_team_game WHERE season=%(season)s GROUP BY team ORDER BY rank;
+-- home_away
+SELECT venue,round(avg(pts),2) ppg,round(100.0*avg((pts>opp_pts)::int),1) win_pct FROM gold_team_game WHERE season=%(season)s GROUP BY venue;
+-- possession_efficiency
+SELECT team,count(*) possessions,round(100.0*sum(pts)/count(*),1) pts_per_100 FROM possessions JOIN games USING(game_id) WHERE season=%(season)s GROUP BY team ORDER BY pts_per_100 DESC;
+-- lineups
+SELECT team,lineup,sum(poss) poss,round(100.0*sum(pts)/nullif(sum(poss),0)-100.0*sum(pts_opp)/nullif(sum(poss_opp),0),1) net_rating FROM lineup_stints JOIN games USING(game_id) WHERE season=%(season)s GROUP BY team,lineup HAVING sum(poss)>=200 AND sum(poss_opp)>0 ORDER BY net_rating DESC LIMIT 15;
+-- rolling
+WITH l AS(SELECT player_id FROM gold_player_game WHERE season=%(season)s GROUP BY 1 ORDER BY sum(fg_points) DESC LIMIT 1)
+SELECT name,game_date::text,fg_points,round(avg(fg_points) OVER w,1) rolling5,fg_points-lag(fg_points) OVER(ORDER BY game_date) change FROM gold_player_game JOIN l USING(player_id) JOIN players USING(player_id) WHERE season=%(season)s WINDOW w AS(ORDER BY game_date ROWS 4 PRECEDING) ORDER BY game_date DESC LIMIT 10;
+-- season_compare
+WITH a AS(SELECT player_id,season,avg(fg_points) p,count(*) n FROM gold_player_game GROUP BY 1,2 HAVING count(*)>=40)
+SELECT name,round(o.p,1) fgppg_2025,round(c.p,1) fgppg_2026,round(c.p-o.p,1) change FROM a o JOIN a c ON c.player_id=o.player_id AND o.season=2025 AND c.season=2026 JOIN players ON players.player_id=o.player_id ORDER BY change DESC LIMIT 15;
+-- search
+SELECT name,season,count(*) games,sum(fg_points) fg_points FROM gold_player_game JOIN players USING(player_id) WHERE name ILIKE '%%'||%(q)s||'%%' GROUP BY player_id,name,season ORDER BY name,season LIMIT 30;
+-- quality
+SELECT season,check_name,failed,severity,CASE WHEN failed=0 THEN 'pass' ELSE severity END status FROM quality_results ORDER BY season,check_name;
+-- pipeline
+SELECT id,status,started_at::text,round(extract(epoch FROM finished_at-started_at),1) seconds,error FROM pipeline_runs ORDER BY id DESC LIMIT 20;
+
